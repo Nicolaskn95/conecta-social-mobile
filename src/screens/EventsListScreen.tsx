@@ -1,215 +1,278 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import { Ionicons } from '@expo/vector-icons'
+import { useFocusEffect } from '@react-navigation/native'
+import type { NativeStackScreenProps } from '@react-navigation/native-stack'
+import { useCallback, useState } from 'react'
 import {
   ActivityIndicator,
-  FlatList,
-  Linking,
+  AppState,
+  Pressable,
+  ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native'
 
-import { InstagramEmbedWebView } from '../components/InstagramEmbedWebView'
-import type { IEvent } from '../types/event'
-import { getEventsActive, getEventsRecentWithInstagram } from '../services/eventService'
+import type { EventsStackParams } from '../navigation/EventsStack'
+import { getApiErrorMessage } from '../services/apiError'
+import { getEventsPaginated, type EventFilters } from '../services/eventService'
 import { colors } from '../theme/colors'
 import { fontFamilies } from '../theme/typography'
+import type { EventsPaginatedResponse, IEvent } from '../types/event'
 import {
-  getInstagramPostIdFromEmbedHtml,
-  getInstagramPostUrlFromEmbedHtml,
-} from '../utils/instagramEmbed'
+  eventDateTime,
+  eventLocality,
+  eventSituation,
+  localDayStart,
+} from '../utils/eventPresentation'
+import { EventBadge, EventButton, eventStyles } from './EventUi'
 
-function formatEventDate(value: string): string {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
-    ? new Date(`${value}T00:00:00`)
-    : new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-
-  const day = String(date.getDate()).padStart(2, '0')
-  const month = new Intl.DateTimeFormat('pt-BR', { month: 'short' })
-    .format(date)
-    .replace(/\.$/, '')
-  return `${day}/${month}/${date.getFullYear()}`
+type Props = NativeStackScreenProps<EventsStackParams, 'EventsHome'>
+type Section = 'upcoming' | 'pending' | 'history'
+const sections = {
+  upcoming: {
+    title: 'Hoje e próximos eventos',
+    empty: 'Nenhum evento agendado para hoje ou para os próximos dias.',
+  },
+  pending: { title: 'Aguardando conclusão', empty: 'Nenhum evento aguardando conclusão.' },
+  history: { title: 'Concluídos e cancelados', empty: 'Nenhum evento concluído ou cancelado.' },
 }
 
-export function EventsListScreen() {
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [events, setEvents] = useState<IEvent[]>([])
-  const [error, setError] = useState(false)
-
-  const load = useCallback(async () => {
-    try {
-      const withEmbed = await getEventsRecentWithInstagram(10)
-      setEvents(withEmbed.length > 0 ? withEmbed : await getEventsActive())
-      setError(false)
-    } catch {
-      setError(true)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true)
-    try {
-      await load()
-    } finally {
-      setRefreshing(false)
-    }
-  }, [load])
-
-  useEffect(() => {
-    load()
-  }, [load])
-
-  if (loading) {
-    return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    )
+function pageFilters(section: Section, today: string): EventFilters {
+  switch (section) {
+    case 'upcoming':
+      return { status: 'SCHEDULED', from: today, order: 'asc' }
+    case 'pending':
+      return { status: 'SCHEDULED', before: today, order: 'desc' }
+    case 'history':
+      return { status: 'COMPLETED,CANCELED', order: 'desc' }
   }
+}
+
+function EventSection({
+  section,
+  today,
+  openEvent,
+}: {
+  section: Section
+  today: string
+  openEvent: (id: string) => void
+}) {
+  const [page, setPage] = useState(1)
+  const [revision, setRevision] = useState(0)
+  const [result, setResult] = useState<{
+    key: string
+    data?: EventsPaginatedResponse
+    error?: string
+  }>()
+  const requestKey = `${page}:${revision}`
+
+  useFocusEffect(
+    useCallback(() => {
+      const controller = new AbortController()
+      getEventsPaginated(pageFilters(section, today), page, controller.signal)
+        .then((data) => {
+          if (!controller.signal.aborted) setResult({ key: requestKey, data })
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted)
+            setResult({
+              key: requestKey,
+              error: getApiErrorMessage(error, 'Não foi possível carregar os eventos.'),
+            })
+        })
+      return () => controller.abort()
+    }, [page, requestKey, section, today])
+  )
+
+  const current = result?.key === requestKey ? result : undefined
+  const data = current?.data
+  const changePage = (next: number) => setPage(next)
 
   return (
-    <View style={styles.container}>
-      {error && events.length > 0 ? (
-        <Text style={styles.emptyText}>Não foi possível atualizar os eventos. Tente novamente.</Text>
-      ) : null}
-      <FlatList
-        data={events}
-        numColumns={2}
-        columnWrapperStyle={styles.row}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
-        alwaysBounceVertical
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={[styles.listContent, events.length === 0 && styles.emptyList]}
-        ListEmptyComponent={
-          <Text style={styles.emptyText}>
-            {error ? 'Não foi possível carregar os eventos. Puxe para tentar novamente.' : 'Nenhum evento encontrado.'}
+    <View style={eventStyles.section}>
+      <Text accessibilityRole="header" style={eventStyles.heading}>
+        {sections[section].title}
+      </Text>
+      {!current && (
+        <ActivityIndicator color={colors.primaryAction} accessibilityLabel="Carregando eventos" />
+      )}
+      {current?.error && (
+        <View style={eventStyles.card}>
+          <Text accessibilityRole="alert" style={eventStyles.error}>
+            {current.error}
           </Text>
-        }
-        renderItem={({ item }) => {
-          const hasEmbed = item.embedded_instagram && item.embedded_instagram.trim().length > 0
-          if (hasEmbed) {
-            const postId = getInstagramPostIdFromEmbedHtml(item.embedded_instagram!)
-            const postUrl = getInstagramPostUrlFromEmbedHtml(item.embedded_instagram!)
-            return (
-              <View style={styles.embedCard}>
-                <InstagramEmbedWebView
-                  embedHtml={item.embedded_instagram!}
-                  postId={postId}
-                  style={styles.embed}
-                  compact
-                />
-                {item.name || item.date ? (
-                  <View style={styles.cardCaption}>
-                    {item.name ? <Text style={styles.cardTitle}>{item.name}</Text> : null}
-                    {item.date ? <Text style={styles.cardDate}>{formatEventDate(item.date)}</Text> : null}
-                  </View>
-                ) : null}
-                {postUrl ? (
-                  <TouchableOpacity
-                    style={styles.instagramLink}
-                    onPress={() => Linking.openURL(postUrl)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.instagramLinkText}>Ver no Instagram</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            )
-          }
-          return (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>{item.name}</Text>
-              <Text style={styles.cardDate}>{item.date ? formatEventDate(item.date) : ''}</Text>
-              {item.description ? (
-                <Text style={styles.cardDesc} numberOfLines={2}>
-                  {item.description}
-                </Text>
-              ) : null}
-            </View>
-          )
-        }}
-      />
+          <EventButton text="Tentar novamente" onPress={() => setRevision((old) => old + 1)} />
+        </View>
+      )}
+      {data?.list.length === 0 && (
+        <View style={eventStyles.card}>
+          <Text style={eventStyles.body}>{sections[section].empty}</Text>
+        </View>
+      )}
+      {data?.list.map((item) => (
+        <EventCard
+          key={item.id}
+          item={item}
+          today={new Date(today)}
+          onPress={() => openEvent(item.id)}
+        />
+      ))}
+      {data && (page > 1 || !data.is_last_page) && (
+        <View style={eventStyles.row}>
+          <EventButton
+            text="Anterior"
+            icon="chevron-back"
+            disabled={page === 1}
+            onPress={() => changePage(data.previous_page)}
+          />
+          <Text style={[eventStyles.body, eventStyles.grow, styles.page]}>Página {page}</Text>
+          <EventButton
+            text="Próxima"
+            icon="chevron-forward"
+            disabled={data.is_last_page}
+            onPress={() => changePage(data.next_page)}
+          />
+        </View>
+      )}
+    </View>
+  )
+}
+
+function EventCard({ item, today, onPress }: { item: IEvent; today: Date; onPress: () => void }) {
+  const date = eventDateTime(item.date)
+  const locality = eventLocality(item) || 'Local a confirmar'
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      accessibilityLabel={`${item.name}, ${date}, ${locality}, ${eventSituation(item, today).label}`}
+      style={({ pressed }) => [eventStyles.card, eventStyles.row, pressed && eventStyles.disabled]}
+    >
+      <View style={[eventStyles.grow, styles.summary]}>
+        <Text style={eventStyles.item}>{item.name}</Text>
+        <View style={eventStyles.row}>
+          <Ionicons name="calendar-outline" color={colors.primaryAction} size={16} />
+          <Text style={[eventStyles.body, eventStyles.grow]}>{date}</Text>
+        </View>
+        <View style={eventStyles.row}>
+          <Ionicons name="location-outline" color={colors.primaryAction} size={16} />
+          <Text style={[eventStyles.body, eventStyles.grow]}>{locality}</Text>
+        </View>
+        <EventBadge event={item} today={today} />
+      </View>
+      <Ionicons name="chevron-forward" color={colors.primaryAction} size={19} />
+    </Pressable>
+  )
+}
+
+export function EventsListScreen({ navigation }: Props) {
+  const [view, setView] = useState<'agenda' | 'history'>('agenda')
+  const [today, setToday] = useState(() => localDayStart().toISOString())
+  const [refresh, setRefresh] = useState(0)
+  const openEvent = useCallback(
+    (id: string) => navigation.navigate('EventDetail', { id }),
+    [navigation]
+  )
+
+  useFocusEffect(
+    useCallback(() => {
+      let timer: ReturnType<typeof setTimeout>
+      const update = () => {
+        clearTimeout(timer)
+        const now = new Date()
+        setToday(localDayStart(now).toISOString())
+        const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+        timer = setTimeout(update, tomorrow.getTime() - now.getTime() + 100)
+      }
+      update()
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') update()
+      })
+      return () => {
+        clearTimeout(timer)
+        subscription.remove()
+      }
+    }, [])
+  )
+
+  return (
+    <View style={eventStyles.screen}>
+      <View style={styles.tabBar}>
+        {(['agenda', 'history'] as const).map((key) => (
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityState={{ selected: view === key }}
+            key={key}
+            style={[styles.tab, view === key && styles.selectedTab]}
+            onPress={() => setView(key)}
+          >
+            <Text style={[styles.tabText, view === key && styles.selectedText]}>
+              {key === 'agenda' ? 'Agenda' : 'Histórico'}
+            </Text>
+          </Pressable>
+        ))}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Atualizar eventos"
+          style={({ pressed }) => [styles.refresh, pressed && eventStyles.disabled]}
+          onPress={() => {
+            setToday(localDayStart().toISOString())
+            setRefresh((value) => value + 1)
+          }}
+        >
+          <Ionicons name="refresh-outline" size={20} color={colors.primaryAction} />
+        </Pressable>
+      </View>
+      <ScrollView key={view} contentContainerStyle={eventStyles.content}>
+        {view === 'agenda' ? (
+          <>
+            <EventSection
+              key={`upcoming-${today}-${refresh}`}
+              section="upcoming"
+              today={today}
+              openEvent={openEvent}
+            />
+            <EventSection
+              key={`pending-${today}-${refresh}`}
+              section="pending"
+              today={today}
+              openEvent={openEvent}
+            />
+          </>
+        ) : (
+          <EventSection
+            key={`history-${refresh}`}
+            section="history"
+            today={today}
+            openEvent={openEvent}
+          />
+        )}
+      </ScrollView>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  centered: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  listContent: { paddingBottom: 24, paddingHorizontal: 8 },
-  row: { alignItems: 'flex-start' },
-  emptyList: { flexGrow: 1, justifyContent: 'center' },
-  emptyText: {
-    fontFamily: fontFamilies.regular,
-    fontSize: 14,
-    color: colors.mutedText,
-    textAlign: 'center',
+  tabBar: {
+    marginHorizontal: 16,
+    marginTop: 14,
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 11,
+    backgroundColor: '#E4EDF3',
   },
-  card: {
+  tab: {
     flex: 1,
-    maxWidth: '50%',
-    borderWidth: 1,
-    borderColor: colors.primary,
-    borderRadius: 10,
-    padding: 16,
-    marginHorizontal: 4,
-    marginVertical: 6,
-  },
-  embedCard: {
-    flex: 1,
-    maxWidth: '50%',
-    marginHorizontal: 4,
-    marginVertical: 8,
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#f3f4f6',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
-  },
-  embed: {},
-  instagramLink: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    minHeight: 44,
+    borderRadius: 8,
     alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: '#f3f4f6',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
   },
-  instagramLinkText: {
-    fontFamily: fontFamilies.semiBold,
-    fontSize: 14,
-    color: '#E4405F',
-  },
-  cardCaption: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#f3f4f6',
-  },
-  cardTitle: {
-    fontFamily: fontFamilies.semiBold,
-    fontSize: 16,
-    color: colors.text,
-  },
-  cardDate: {
-    fontFamily: fontFamilies.regular,
-    fontSize: 14,
-    color: colors.mutedText,
-    marginTop: 4,
-  },
-  cardDesc: {
-    fontFamily: fontFamilies.regular,
-    fontSize: 14,
-    color: colors.text,
-    marginTop: 4,
-  },
+  refresh: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  selectedTab: { backgroundColor: colors.white },
+  tabText: { fontFamily: fontFamilies.semiBold, fontSize: 14, color: colors.mutedText },
+  selectedText: { color: colors.primaryAction },
+  summary: { gap: 6 },
+  page: { textAlign: 'center' },
 })

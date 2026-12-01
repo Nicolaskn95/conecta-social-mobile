@@ -1,24 +1,23 @@
+import type { NavigatorScreenParams } from '@react-navigation/native'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { Ionicons } from '@expo/vector-icons'
 import React from 'react'
 import { Text } from 'react-native'
 
+import { RegistryStack } from './RegistryStack'
 import { DonationsStack } from './DonationsStack'
 import { colors } from '../theme/colors'
 import { fontFamilies } from '../theme/typography'
-import { EventsListScreen } from '../screens/EventsListScreen'
-import { HomeScreen } from '../screens/HomeScreen'
+import { EventsStack } from './EventsStack'
 import { ChartsScreen } from '../screens/ChartsScreen'
-import { OperationLogScreen } from '../screens/OperationLogScreen'
-import { ProfileScreen } from '../screens/ProfileScreen'
+import { ProfileStack, type ProfileStackParamList } from './ProfileStack'
 
 export type MainTabsParamList = {
   Home: undefined
   Donations: undefined
+  Registry: undefined
   Events: undefined
-  Charts: undefined
-  Logs: undefined
-  Profile: undefined
+  Profile: NavigatorScreenParams<ProfileStackParamList> | undefined
 }
 
 const Tab = createBottomTabNavigator<MainTabsParamList>()
@@ -40,6 +39,7 @@ function TabLabel({ label, focused }: { label: string; focused: boolean }) {
 export function MainTabs() {
   return (
     <Tab.Navigator
+      initialRouteName="Home"
       screenOptions={{
         lazy: true,
         headerTitleStyle: { fontFamily: fontFamilies.semiBold },
@@ -50,22 +50,11 @@ export function MainTabs() {
     >
       <Tab.Screen
         name="Home"
-        component={HomeScreen}
+        component={ChartsScreen}
         options={{
           title: 'Início',
           tabBarIcon: ({ color, size }) => <Ionicons name="home" size={size} color={color} />,
           tabBarLabel: ({ focused }) => <TabLabel label="Início" focused={focused} />,
-        }}
-      />
-      <Tab.Screen
-        name="Charts"
-        component={ChartsScreen}
-        options={{
-          title: 'Painel',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="stats-chart-outline" size={size} color={color} />
-          ),
-          tabBarLabel: ({ focused }) => <TabLabel label="Painel" focused={focused} />,
         }}
       />
       <Tab.Screen
@@ -80,29 +69,30 @@ export function MainTabs() {
       />
       <Tab.Screen
         name="Events"
-        component={EventsListScreen}
+        component={EventsStack}
         options={{
           title: 'Eventos',
+          headerShown: false,
           tabBarIcon: ({ color, size }) => <Ionicons name="calendar" size={size} color={color} />,
           tabBarLabel: ({ focused }) => <TabLabel label="Eventos" focused={focused} />,
         }}
       />
       <Tab.Screen
-        name="Logs"
-        component={OperationLogScreen}
+        name="Registry"
+        component={RegistryStack}
         options={{
-          title: 'Logs',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="list-outline" size={size} color={color} />
-          ),
-          tabBarLabel: ({ focused }) => <TabLabel label="Logs" focused={focused} />,
+          title: 'Cadastros',
+          headerShown: false,
+          tabBarIcon: ({ color, size }) => <Ionicons name="people" size={size} color={color} />,
+          tabBarLabel: ({ focused }) => <TabLabel label="Cadastros" focused={focused} />,
         }}
       />
       <Tab.Screen
         name="Profile"
-        component={ProfileScreen}
+        component={ProfileStack}
         options={{
           title: 'Perfil',
+          headerShown: false,
           tabBarIcon: ({ color, size }) => <Ionicons name="person" size={size} color={color} />,
           tabBarLabel: ({ focused }) => <TabLabel label="Perfil" focused={focused} />,
         }}

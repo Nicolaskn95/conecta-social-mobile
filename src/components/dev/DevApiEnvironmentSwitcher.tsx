@@ -25,6 +25,7 @@ import { colors } from '../../theme/colors'
 import { fontFamilies } from '../../theme/typography'
 
 const FAB_MARGIN = 8
+const BOTTOM_NAVIGATION_SPACE = 56
 /** Movimento menor que isso abre o modal; acima disso só arrasta. */
 const TAP_MAX_DISTANCE_PX = 14
 
@@ -50,7 +51,7 @@ function clampFabJs(
   const minL = FAB_MARGIN + il
   const minT = FAB_MARGIN + it
   const maxL = sw - fw - FAB_MARGIN - ir
-  const maxT = sh - fh - FAB_MARGIN - ib
+  const maxT = sh - fh - FAB_MARGIN - ib - BOTTOM_NAVIGATION_SPACE
   return {
     left: Math.max(minL, Math.min(maxL, l)),
     top: Math.max(minT, Math.min(maxT, t)),
@@ -73,7 +74,7 @@ function clampFabPosition(
   const minL = FAB_MARGIN + il
   const minT = FAB_MARGIN + it
   const maxL = sw - fw - FAB_MARGIN - ir
-  const maxT = sh - fh - FAB_MARGIN - ib
+  const maxT = sh - fh - FAB_MARGIN - ib - BOTTOM_NAVIGATION_SPACE
   return {
     left: Math.max(minL, Math.min(maxL, l)),
     top: Math.max(minT, Math.min(maxT, t)),
@@ -85,7 +86,7 @@ function defaultFabLeft(sw: number, fw: number, insetR: number): number {
 }
 
 function defaultFabTop(sh: number, fh: number, insetB: number): number {
-  return sh - fh - Math.max(insetB, 12) - FAB_MARGIN
+  return sh - fh - Math.max(insetB, 12) - FAB_MARGIN - BOTTOM_NAVIGATION_SPACE
 }
 
 export function DevApiEnvironmentSwitcher() {
