@@ -4,9 +4,10 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import {
   emptyRecommendations,
   getRecommendations,
-  suggestionDetails,
   type Suggestion,
+  type RecommendationMode,
 } from '../services/recommendations'
+import { RecommendationExplanation } from './RecommendationExplanation'
 import { colors } from '../theme/colors'
 import { fontFamilies } from '../theme/typography'
 
@@ -24,6 +25,8 @@ export function DonationSuggestions({
   onSelect: (suggestion: Suggestion) => void
 }) {
   const [open, setOpen] = useState(initialOpen)
+  const [mode, setMode] = useState<RecommendationMode>('rules')
+  const [canCompare, setCanCompare] = useState(false)
   const [retry, setRetry] = useState(0)
   const [result, setResult] = useState<Awaited<ReturnType<typeof getRecommendations>>>()
   const [loading, setLoading] = useState(false)
@@ -36,9 +39,12 @@ export function DonationSuggestions({
       setLoading(true)
       setFailed(false)
       setResult(undefined)
-      getRecommendations(donationId)
+      getRecommendations(donationId, mode)
         .then((data) => {
-          if (active) setResult(data)
+          if (active) {
+            setCanCompare(Boolean(data.semantic_available))
+            setResult(data)
+          }
         })
         .catch(() => {
           if (active) setFailed(true)
@@ -49,7 +55,7 @@ export function DonationSuggestions({
       return () => {
         active = false
       }
-    }, [donationId, open, retry, revision])
+    }, [donationId, mode, open, retry, revision])
   )
 
   return (
@@ -66,6 +72,28 @@ export function DonationSuggestions({
       </Pressable>
       {open && (
         <>
+          {canCompare && (
+            <View style={styles.modes}>
+              {(['rules', 'hybrid'] as const).map((value) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: mode === value }}
+                  style={[styles.mode, mode === value && styles.selectedMode]}
+                  onPress={() => setMode(value)}
+                >
+                  <Text style={styles.link}>
+                    {value === 'rules' ? 'Por regras' : 'Busca híbrida'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+          {result?.fallback_reason && (
+            <Text accessibilityRole="alert" style={styles.text}>
+              Busca híbrida indisponível. Exibindo sugestões por regras.
+            </Text>
+          )}
           {loading && <ActivityIndicator accessibilityLabel="Buscando pedidos em aberto" />}
           {failed && (
             <>
@@ -97,7 +125,12 @@ export function DonationSuggestions({
                     ? 'A conferir'
                     : 'Compatível pelos dados registrados'}
                 </Text>
-                <Text style={styles.text}>{suggestionDetails(item).join(' ')}</Text>
+                <RecommendationExplanation
+                  donationId={donationId}
+                  item={item}
+                  mode={result.served_mode ?? mode}
+                  onRefresh={() => setRetry((value) => value + 1)}
+                />
                 {item.max_separable_quantity != null && (
                   <Text style={styles.text}>
                     Saldo do pedido: {item.remaining_quantity} · Pode separar até{' '}
@@ -126,6 +159,15 @@ export function DonationSuggestions({
 const styles = StyleSheet.create({
   panel: { backgroundColor: '#EEF5F8', borderRadius: 12, padding: 12, gap: 8, marginBottom: 16 },
   toggle: { minHeight: 44, justifyContent: 'center' },
+  modes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  mode: {
+    padding: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 8,
+    backgroundColor: colors.white,
+  },
+  selectedMode: { backgroundColor: colors.tertiary },
   card: {
     borderColor: colors.tertiary,
     borderWidth: 1,

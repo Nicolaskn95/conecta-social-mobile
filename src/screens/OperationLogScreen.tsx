@@ -1,132 +1,167 @@
-import { useFocusEffect } from '@react-navigation/native'
-import React, { useCallback, useMemo, useState } from 'react'
-import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { useFocusEffect, useIsFocused } from '@react-navigation/native'
+import axios from 'axios'
+import React, { useCallback, useState } from 'react'
+import {
+  ActivityIndicator,
+  AppState,
+  FlatList,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native'
 
-import type { IAuditLog } from '../services/auditLogService'
-import { getAuditLogs } from '../services/auditLogService'
-import { getApiErrorMessage } from '../services/apiError'
+import { useAuth } from '../auth/useAuth'
+import { getAuditLogs, type AuditLogPage } from '../services/auditLogService'
 import { colors } from '../theme/colors'
 import { fontFamilies } from '../theme/typography'
 
-type Filter = 'all' | 'triagem' | 'movimentacao'
-
-function formatWhen(iso: string): string {
-  try {
-    const d = new Date(iso)
-    if (Number.isNaN(d.getTime())) return iso
-    return d.toLocaleString('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return iso
-  }
+const entityLabels: Record<string, string> = {
+  FAMILY: 'Família',
+  BENEFICIARY: 'Beneficiário',
+  NEED: 'Necessidade',
+  DONATION: 'Doação',
+  DONATION_TO_FAMILY: 'Destinação',
+  EVENT: 'Evento',
 }
 
-function resolveAuditType(entityType: IAuditLog['entityType']): Exclude<Filter, 'all'> {
-  return entityType === 'DONATION' || entityType === 'DONATION_TO_FAMILY' ? 'movimentacao' : 'triagem'
-}
+const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+})
 
-function typeLabel(type: Exclude<Filter, 'all'>): string {
-  return type === 'triagem' ? 'Triagem' : 'Movimentação'
-}
+type PageResult = { data: AuditLogPage } | { error: 'forbidden' | 'expired' | 'network' }
 
 export function OperationLogScreen() {
-  const [logs, setLogs] = useState<IAuditLog[]>([])
-  const [loading, setLoading] = useState(true)
-  const [filter, setFilter] = useState<Filter>('all')
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const { token, signOut } = useAuth()
+  const isFocused = useIsFocused()
+  const [page, setPage] = useState(1)
+  const [refresh, setRefresh] = useState(0)
+  const [loaded, setLoaded] = useState<{
+    token: string
+    page: number
+    refresh: number
+    result: PageResult
+  } | null>(null)
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setErrorMessage(null)
-    try {
-      const list = await getAuditLogs()
-      setLogs(list)
-    } catch (err) {
-      setErrorMessage(getApiErrorMessage(err, 'Não foi possível carregar os logs de auditoria.'))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const current =
+    isFocused && loaded?.token === token && loaded?.page === page && loaded?.refresh === refresh
+      ? loaded.result
+      : null
 
   useFocusEffect(
     useCallback(() => {
-      load()
-    }, [load])
+      setLoaded(null)
+      if (!token) return
+
+      const controller = new AbortController()
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') setRefresh((value) => value + 1)
+      })
+      const finish = (result: PageResult) => {
+        if (!controller.signal.aborted) setLoaded({ token, page, refresh, result })
+      }
+      getAuditLogs(page, controller.signal)
+        .then((data) => finish({ data }))
+        .catch((error: unknown) => {
+          const status = axios.isAxiosError(error) ? error.response?.status : undefined
+          finish({ error: status === 403 ? 'forbidden' : status === 401 ? 'expired' : 'network' })
+        })
+
+      return () => {
+        controller.abort()
+        subscription.remove()
+      }
+    }, [page, refresh, token])
   )
 
-  const filtered = useMemo(() => {
-    if (filter === 'all') return logs
-    return logs.filter((log) => resolveAuditType(log.entityType) === filter)
-  }, [logs, filter])
-
-  const renderItem = useCallback(
-    ({ item }: { item: IAuditLog }) => (
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View
-            style={[
-              styles.badge,
-              resolveAuditType(item.entityType) === 'triagem' ? styles.badgeTriagem : styles.badgeMov,
-            ]}
-          >
-            <Text style={styles.badgeText}>{typeLabel(resolveAuditType(item.entityType))}</Text>
-          </View>
-          <Text style={styles.dateText}>{formatWhen(item.createdAt)}</Text>
-        </View>
-        <Text style={styles.message}>{item.message}</Text>
-      </View>
-    ),
-    []
-  )
-
-  if (loading) {
+  if (!current) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color={colors.primary} />
+        <ActivityIndicator
+          size="large"
+          color={colors.primary}
+          accessibilityLabel="Carregando atividades"
+        />
       </View>
     )
   }
 
-  return (
-    <View style={styles.screen}>
-      <Text style={styles.intro}>Registros de auditoria vindos da API.</Text>
-      <Text style={styles.filterLabel}>Filtrar</Text>
-      <View style={styles.chips}>
-        {(
-          [
-            { key: 'all' as const, label: 'Todos' },
-            { key: 'triagem' as const, label: 'Triagem' },
-            { key: 'movimentacao' as const, label: 'Movimentação' },
-          ] as const
-        ).map(({ key, label }) => (
+  if ('error' in current) {
+    return (
+      <View style={styles.centered}>
+        <Text accessibilityRole="alert" style={styles.empty}>
+          {current.error === 'forbidden'
+            ? 'Somente administradores podem consultar os logs de atividades.'
+            : current.error === 'expired'
+              ? 'Sua sessão expirou. Entre novamente para continuar.'
+              : 'Não foi possível carregar as atividades.'}
+        </Text>
+        {current.error !== 'forbidden' && (
           <TouchableOpacity
-            key={key}
-            style={[styles.chip, filter === key && styles.chipActive]}
-            onPress={() => setFilter(key)}
+            accessibilityRole="button"
+            style={styles.button}
+            onPress={current.error === 'expired' ? signOut : () => setRefresh((value) => value + 1)}
           >
-            <Text style={[styles.chipText, filter === key && styles.chipTextActive]}>{label}</Text>
+            <Text style={styles.buttonText}>
+              {current.error === 'expired' ? 'Voltar ao login' : 'Tentar novamente'}
+            </Text>
           </TouchableOpacity>
-        ))}
+        )}
       </View>
-      <FlatList
-        data={filtered}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
-        ListEmptyComponent={
-          <Text style={styles.empty}>
-            {errorMessage ??
-              (logs.length === 0 ? 'Nenhum log de auditoria encontrado.' : 'Nenhum log para este filtro.')}
-          </Text>
-        }
-        showsVerticalScrollIndicator={false}
-      />
-    </View>
+    )
+  }
+
+  const { items, hasNextPage } = current.data
+
+  return (
+    <FlatList
+      style={styles.screen}
+      data={items}
+      keyExtractor={(item) => item.id}
+      contentContainerStyle={styles.list}
+      ListEmptyComponent={<Text style={styles.empty}>Nenhuma atividade encontrada.</Text>}
+      renderItem={({ item }) => (
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.entity}>{entityLabels[item.entity_type] ?? item.entity_type}</Text>
+            <Text style={styles.meta}>{dateFormatter.format(new Date(item.created_at))}</Text>
+          </View>
+          <Text style={styles.message}>{item.message}</Text>
+          <Text style={styles.meta}>{item.actor_name || 'Autor não identificado'}</Text>
+        </View>
+      )}
+      refreshing={false}
+      onRefresh={() => {
+        setPage(1)
+        setRefresh((value) => value + 1)
+      }}
+      ListFooterComponent={
+        page > 1 || hasNextPage ? (
+          <View style={styles.pagination}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ disabled: page === 1 }}
+              disabled={page === 1}
+              style={[styles.button, page === 1 && styles.disabled]}
+              onPress={() => setPage(page - 1)}
+            >
+              <Text style={styles.buttonText}>Anterior</Text>
+            </TouchableOpacity>
+            <Text style={styles.meta}>Página {page}</Text>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !hasNextPage }}
+              disabled={!hasNextPage}
+              style={[styles.button, !hasNextPage && styles.disabled]}
+              onPress={() => setPage(page + 1)}
+            >
+              <Text style={styles.buttonText}>Próxima</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null
+      }
+    />
   )
 }
 
@@ -136,51 +171,18 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    gap: 12,
+    padding: 24,
     backgroundColor: colors.background,
   },
-  intro: {
-    fontFamily: fontFamilies.regular,
-    fontSize: 14,
-    color: colors.mutedText,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 8,
-    lineHeight: 20,
-  },
-  filterLabel: {
-    fontFamily: fontFamilies.semiBold,
-    fontSize: 12,
-    color: colors.text,
-    paddingHorizontal: 20,
-    marginTop: 4,
-  },
-  chips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.tertiary,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.primary,
-  },
-  chipActive: { backgroundColor: colors.primary },
-  chipText: { fontFamily: fontFamilies.semiBold, fontSize: 13, color: colors.primary },
-  chipTextActive: { color: colors.white },
-  listContent: { padding: 16, paddingBottom: 32 },
+  list: { padding: 16, paddingBottom: 32 },
   card: {
+    gap: 6,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: colors.tertiary,
     borderRadius: 10,
     padding: 14,
-    marginBottom: 12,
-    backgroundColor: colors.background,
+    marginBottom: 10,
   },
   cardHeader: {
     flexDirection: 'row',
@@ -189,32 +191,20 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
-  badge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  badgeTriagem: { backgroundColor: colors.tertiary },
-  badgeMov: {
-    backgroundColor: colors.header_sidebar_color,
-    borderWidth: 1,
-    borderColor: colors.secondary,
-  },
-  badgeText: {
+  entity: {
     fontFamily: fontFamilies.semiBold,
-    fontSize: 12,
-    color: colors.text,
+    fontSize: 13,
+    color: colors.primary,
   },
-  dateText: {
+  meta: {
     fontFamily: fontFamilies.regular,
-    fontSize: 12,
+    fontSize: 13,
     color: colors.mutedText,
   },
   message: {
-    fontFamily: fontFamilies.regular,
-    fontSize: 15,
+    fontFamily: fontFamilies.semiBold,
+    fontSize: 16,
     color: colors.text,
-    marginTop: 10,
     lineHeight: 22,
   },
   empty: {
@@ -222,7 +212,21 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: colors.mutedText,
     textAlign: 'center',
-    marginTop: 32,
-    paddingHorizontal: 24,
   },
+  pagination: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  button: {
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    backgroundColor: colors.header_sidebar_color,
+  },
+  disabled: { opacity: 0.45 },
+  buttonText: { fontFamily: fontFamilies.semiBold, fontSize: 14, color: colors.text },
 })
